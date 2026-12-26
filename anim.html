@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VaniAnim 2D Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body { background: #090d16; color: #eef4ff; display: flex; justify-content: center; padding: 14px; }
+    .wrap { width: 100%; max-width: 720px; background: #111827; border: 1px solid #24324a; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    h2 { font-size: 1.2rem; color: #4ade80; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    input[type="text"], select, button { border-radius: 10px; border: 1px solid #2d3d59; background: #090d16; color: #eef4ff; padding: 9px 12px; font-size: 0.9rem; }
+    input[type="text"] { flex: 1; min-width: 200px; }
+    input[type="file"] { font-size: 0.82rem; color: #cbd5e1; max-width: 240px; }
+    button { background: #22c55e; color: #05210e; font-weight: 800; border: 0; cursor: pointer; }
+    button.sec { background: #1e293b; color: #eef4ff; border: 1px solid #334155; }
+    button.active { background: #3b82f6; color: #fff; border: 0; }
+    button.rec { background: #ef4444; color: #fff; }
+    .stage { display: flex; justify-content: center; background: #090d16; border: 1px solid #24324a; border-radius: 12px; padding: 10px; }
+    canvas { width: 270px; height: 480px; border-radius: 12px; background: #0f172a; }
+    .status { font-size: 0.84rem; color: #94a3b8; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h2>VaniAnim 2D Studio (Silent Video Export)</h2>
+
+    <div class="row">
+      <input id="subtitleInput" type="text" placeholder="Screen par dikhane wala subtitle (optional)" value="Scene 1: Shuruaat" />
+      <button class="sec" id="talkBtn" type="button">Talking: OFF</button>
+    </div>
+
+    <div class="row">
+      <button class="active" id="s1Btn" type="button">Scene 1 (Day)</button>
+      <button class="sec" id="s2Btn" type="button">Scene 2 (Sunset)</button>
+      <button class="sec" id="s3Btn" type="button">Scene 3 (Night)</button>
+    </div>
+
+    <div class="row">
+      <label style="font-size:0.84rem; color:#cbd5e1;">Custom Character PNG:</label>
+      <input id="charUpload" type="file" accept="image/png,image/webp,image/jpeg" />
+      <button class="sec" id="clearCharBtn" type="button">Reset Default</button>
+    </div>
+
+    <div class="row">
+      <button id="recStartBtn" class="rec" type="button">Start Recording</button>
+      <button id="recStopBtn" class="sec" type="button" disabled>Stop & Download</button>
+    </div>
+
+    <div class="stage">
+      <canvas id="c" width="540" height="960"></canvas>
+    </div>
+    <div class="status" id="status">Ready hai. Record dabao aur scene/talking switch karo.</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const subInput = document.getElementById("subtitleInput");
+    const talkBtn = document.getElementById("talkBtn");
+    const recStartBtn = document.getElementById("recStartBtn");
+    const recStopBtn = document.getElementById("recStopBtn");
+    const statusEl = document.getElementById("status");
+    const charUpload = document.getElementById("charUpload");
+    const clearCharBtn = document.getElementById("clearCharBtn");
+
+    let currentScene = 1;
+    let isTalking = false;
+    let customImg = null;
+    let mediaRecorder = null;
+    let chunks = [];
+
+    const scenes = {
+      1: { top: "#2563eb", bottom: "#60a5fa", ground: "#16a34a", label: "Scene 1" },
+      2: { top: "#ea580c", bottom: "#facc15", ground: "#78350f", label: "Scene 2" },
+      3: { top: "#0f172a", bottom: "#1e1b4b", ground: "#064e3b", label: "Scene 3" }
+    };
+
+    function setScene(num) {
+      currentScene = num;
+      document.getElementById("s1Btn").className = num === 1 ? "active" : "sec";
+      document.getElementById("s2Btn").className = num === 2 ? "active" : "sec";
+      document.getElementById("s3Btn").className = num === 3 ? "active" : "sec";
+    }
+
+    document.getElementById("s1Btn").addEventListener("click", () => setScene(1));
+    document.getElementById("s2Btn").addEventListener("click", () => setScene(2));
+    document.getElementById("s3Btn").addEventListener("click", () => setScene(3));
+
+    talkBtn.addEventListener("click", () => {
+      isTalking = !isTalking;
+      talkBtn.textContent = isTalking ? "Talking: ON" : "Talking: OFF";
+      talkBtn.className = isTalking ? "active" : "sec";
+    });
+
+    charUpload.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => { customImg = img; statusEl.textContent = "Custom character load ho gaya!"; };
+      img.src = URL.createObjectURL(file);
+    });
+
+    clearCharBtn.addEventListener("click", () => {
+      customImg = null;
+      charUpload.value = "";
+      statusEl.textContent = "Default 2D character set hai.";
+    });
+
+    function wrapText(text, maxWidth) {
+      const words = text.split(/\s+/);
+      const lines = [];
+      let line = "";
+      for (const w of words) {
+        const test = line ? line + " " + w : w;
+        if (ctx.measureText(test).width > maxWidth && line) {
+          lines.push(line);
+          line = w;
+        } else {
+          line = test;
+        }
+      }
+      if (line) lines.push(line);
+      return lines;
+    }
+
+    function drawFrame(t) {
+      const w = canvas.width, h = canvas.height;
+      const sc = scenes[currentScene];
+
+      // Sky gradient
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, sc.top);
+      grad.addColorStop(1, sc.bottom);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Sun / Moon
+      ctx.fillStyle = currentScene === 3 ? "#e2e8f0" : "#fde047";
+      ctx.beginPath();
+      ctx.arc(w * 0.8, h * 0.16, 48, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Moving clouds/stars
+      const drift = (t * 0.03) % (w + 180);
+      ctx.fillStyle = currentScene === 3 ? "rgba(255,255,255,0.6)" : "rgba(255,255,255,0.75)";
+      ctx.beginPath();
+      ctx.arc(drift - 90, h * 0.25, 34, 0, Math.PI * 2);
+      ctx.arc(drift - 55, h * 0.24, 42, 0, Math.PI * 2);
+      ctx.arc(drift - 20, h * 0.25, 32, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Ground
+      ctx.fillStyle = sc.ground;
+      ctx.fillRect(0, h * 0.72, w, h * 0.28);
+
+      // Character animation
+      const bounce = isTalking ? Math.abs(Math.sin(t * 0.012)) * 22 : Math.sin(t * 0.003) * 6;
+      const cx = w / 2;
+      const cy = h * 0.56 - bounce;
+
+      if (customImg) {
+        const aspect = customImg.width / customImg.height;
+        const drawH = 340;
+        const drawW = drawH * aspect;
+        ctx.drawImage(customImg, cx - drawW / 2, cy - drawH / 2 + 40, drawW, drawH);
+      } else {
+        // Default 2D cartoon
+        ctx.fillStyle = "#f97316";
+        ctx.beginPath();
+        ctx.roundRect(cx - 58, cy + 32, 116, 145, 30);
+        ctx.fill();
+
+        ctx.fillStyle = "#fde68a";
+        ctx.beginPath();
+        ctx.arc(cx, cy - 22, 66, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(cx - 24, cy - 30, 8, 0, Math.PI * 2);
+        ctx.arc(cx + 24, cy - 30, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        const mouthH = isTalking ? 8 + Math.abs(Math.sin(t * 0.025)) * 18 : 4;
+        ctx.fillStyle = "#991b1b";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 8, 17, mouthH, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Optional Subtitle
+      const text = subInput.value.trim();
+      if (text) {
+        ctx.fillStyle = "rgba(0,0,0,0.65)";
+        ctx.beginPath();
+        ctx.roundRect(36, h * 0.78, w - 72, 140, 18);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 30px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        const lines = wrapText(text, w - 110).slice(0, 3);
+        lines.forEach((ln, idx) => ctx.fillText(ln, cx, h * 0.84 + idx * 40));
+      }
+
+      requestAnimationFrame(drawFrame);
+    }
+
+    recStartBtn.addEventListener("click", () => {
+      if (!canvas.captureStream || typeof MediaRecorder === "undefined") {
+        statusEl.textContent = "Is browser mein recording support nahi hai.";
+        return;
+      }
+      chunks = [];
+      const stream = canvas.captureStream(30);
+      const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : "video/webm";
+      mediaRecorder = new MediaRecorder(stream, { mimeType: mime });
+      mediaRecorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      mediaRecorder.onstop = () => {
+        const blob = new Blob(chunks, { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "vanianim-2d-silent.webm";
+        a.click();
+        statusEl.textContent = "Video download ho gaya! Ab editor mein apni voice daal dein.";
+      };
+      mediaRecorder.start();
+      recStartBtn.disabled = true;
+      recStopBtn.disabled = false;
+      statusEl.textContent = "Recording chal rahi hai... Scene aur Talking ON/OFF switch karte rahein.";
+    });
+
+    recStopBtn.addEventListener("click", () => {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      }
+      recStartBtn.disabled = false;
+      recStopBtn.disabled = true;
+    });
+
+    requestAnimationFrame(drawFrame);
+  </script>
+</body>
+</html>
